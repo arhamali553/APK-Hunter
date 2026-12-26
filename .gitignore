@@ -1,0 +1,63 @@
+# Sensitive/local configuration
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+secrets/
+credentials/
+.claude/
+memory/
+# Python/IDE caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.idea/
+# Runtime and user scan data
+/results/
+/logs/
+/uploads/
+/tmp_test/
+/test_apks/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.apk
+*.aab
+*.zip
+*.rar
+*.7z
+*.exe
+*.dll
+# Build and bundled dependencies
+/build*/
+/dist*/
+/release/
+/python_embed/
+/python_portable/
+# Local evidence, backups, temporary scripts
+/docs/_archive_backup/
+*.old.py
+*.bak
+*_output.txt
+*.html
+/*_AUDIT*.md
+/*_REPORT*.md
+/*_VERIFICATION*.md
+/SOC_REDESIGN_COMPLETE
+/run_*.py
+/run_*.bat
+/run_*.cmd
+/run_*.ps1
+/test_both.py
+/test_runner.py
+/audit_verification.py
