@@ -7,7 +7,7 @@ from typing import Any
 from PySide6.QtCore import (
     QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal,
 )
-from PySide6.QtGui import QColor, QFont, QKeyEvent
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QPlainTextEdit, QScrollArea, QTableView,
@@ -483,6 +483,17 @@ class FindingsTableView(QTableView):
         self.setWordWrap(False)
         self.setSortingEnabled(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        model = self.model()
+        if model is None or model.rowCount() or self.viewport().height() < 72:
+            return
+        message = "No matching findings" if getattr(model, "search_text", "") else "No findings to display"
+        p = QPainter(self.viewport())
+        p.setPen(QColor(theme.GRAY_5))
+        p.drawText(self.viewport().rect(), Qt.AlignCenter, message)
+        p.end()
 
     def setModel(self, model):
         if hasattr(self, "_rows"):

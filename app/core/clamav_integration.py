@@ -8,8 +8,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 
 DEFAULT_CLAMAV_PATHS = [
@@ -141,10 +142,35 @@ def get_clamav_status() -> Dict[str, Any]:
     }
 
 
+def _run_scan(command, timeout, cancel_check):
+    """Drain both pipes and reap our own scanner child on cancellation or timeout."""
+    options = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **_SUBPROCESS_KW)
+    if cancel_check is None:
+        return subprocess.run(command, timeout=timeout, check=False, **options)
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(command, **options) as child:
+        try:
+            while not cancel_check():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    out, err = child.communicate(timeout=min(remaining, 0.1))
+                    return subprocess.CompletedProcess(command, child.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    continue
+            return None
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+
+
 def scan_file_with_clamav(
     target_path: Path,
     *,
     timeout_seconds: int = 30,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Run a local ClamAV scan and return structured results."""
 
@@ -177,20 +203,15 @@ def scan_file_with_clamav(
     bounded_timeout = max(1, min(600, int(timeout_seconds)))
 
     try:
-        proc = subprocess.run(
-            [
-                binary,
-                f"--database={database}",
-                "--no-summary",
-                "--",
-                str(target.resolve()),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=bounded_timeout,
-            check=False,
-            **_SUBPROCESS_KW,
+        proc = _run_scan(
+            [binary, f"--database={database}", "--no-summary", "--", str(target.resolve())],
+            bounded_timeout, cancel_check,
         )
+        if proc is None:
+            return {
+                "available": True, "executed": False, "infected": False, "cancelled": True,
+                "signature": "", "raw_output": "", "error": "ClamAV scan cancelled.",
+            }
 
         output = (proc.stdout or "") + (proc.stderr or "")
 

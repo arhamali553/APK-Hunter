@@ -118,8 +118,9 @@ class RemediationView(QWidget):
         self._empty = EmptyState(
             "No Findings Loaded for Remediation",
             "Run a scan or load scan results to manage remediation workflows and verification.",
+            artwork=True,
         )
-        root.addWidget(self._empty)
+        root.addWidget(self._empty, 1)
 
         self._splitter = QSplitter(Qt.Horizontal)
         self._table = DataTable(["Status", "Priority", "Severity", "Rule ID", "Title", "File", "Verification"])

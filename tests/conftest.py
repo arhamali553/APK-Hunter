@@ -35,7 +35,7 @@ def _qt_app_session():
 
 
 @pytest.fixture(autouse=True)
-def _qt_cleanup_after_test():
+def _qt_cleanup_after_test(_isolate_workspace_store):
     """Close and delete top-level widgets created during each test."""
     yield
     from PySide6.QtCore import QEvent
@@ -125,3 +125,23 @@ def _isolate_workspace_store(monkeypatch, tmp_path: Path):
     fp_mod._invalidate_cache()
     fdb_mod._INITIALIZED_PATHS.clear()
 
+
+@pytest.fixture
+def gui_clamav_database(tmp_path, monkeypatch):
+    """Use a real, bounded ClamAV database for time-sensitive GUI tests.
+
+    Cold loading a machine's full signature set can take tens of seconds.
+    Only the database path is isolated. The engine, process and verdicts are real.
+    """
+    import hashlib
+    from app.core import clamav_integration as clam
+
+    database = tmp_path / "clamav"
+    database.mkdir()
+    sample = b"APK Hunter isolated GUI scanner canary"
+    digest = hashlib.sha256(sample).hexdigest()
+    (database / "qa.hsb").write_text(
+        f"{digest}:{len(sample)}:APK.Hunter.Test.Canary\n", encoding="ascii"
+    )
+    monkeypatch.setattr(clam, "find_clamav_database", lambda: str(database))
+    return sample

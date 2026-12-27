@@ -292,6 +292,7 @@ def test_fix5_governance_dashboard_refresh_requested_single_connection(tmp_path:
         win.close()
 
 
+@pytest.mark.usefixtures("gui_clamav_database")
 def test_fix6_protection_center_inline_rescan_progress_and_cancel(tmp_path: Path):
     app = QApplication.instance()
     payload = b"harmless-rescan-inline-progress-artifact"

@@ -16,20 +16,63 @@ if sys.stderr is None:
         sys.stderr = io.StringIO()
 
 from PySide6.QtWidgets import QApplication
-from app.gui.main_window import MainWindow
+
+
+def _run(app, profile=None, *, check_cancel=False):
+    from PySide6.QtCore import QSettings, QTimer
+    from app.gui.main_window import MainWindow
+
+    settings = QSettings(str(profile / "qa.ini"), QSettings.IniFormat) if profile else None
+    window = MainWindow(settings=settings)
+    window.show()
+    if not check_cancel:
+        return app.exec()
+
+    # Use the same controls and worker as an interactive custom scan. Only a
+    # fixed, benign file in the temporary profile is eligible for this check.
+    target = profile / "benign.bin"
+    target.write_bytes(b"APK Hunter cancellation check" * 4096)
+    view = window._protection_center_view
+    view.set_section(3)
+    controls = view._custom_refs
+    controls["path_edit"].setText(str(target))
+    controls["start_btn"].click()
+    thread = view._thread
+    if thread is None or not controls["cancel_btn"].isEnabled():
+        window.close()
+        return 2
+
+    # The view registers its cleanup slot before this connection.
+    thread.finished.connect(app.quit)
+    QTimer.singleShot(0, controls["cancel_btn"].click)
+    QTimer.singleShot(15000, app.quit)
+    app.exec()
+    result = view._last_result
+    passed = (
+        view._thread is None and view._worker is None
+        and result is not None and result.cancelled and result.verdict == "Cancelled"
+        and controls["start_btn"].isEnabled() and not controls["cancel_btn"].isEnabled()
+    )
+    window.close()
+    return 0 if passed else 3
 
 
 def main():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
 
     app = QApplication(sys.argv)
     app.setApplicationName("APK Hunter")
     app.setQuitOnLastWindowClosed(True)
 
-    window = MainWindow()
-    window.show()
-
-    sys.exit(app.exec())
+    # QA invocations must isolate both application stores and Windows QSettings
+    # before importing modules that resolve paths at import time.
+    if getattr(sys, "frozen", False) and sys.argv[1:] in (["--self-test-launch"], ["--self-test-cancel"]):
+        with TemporaryDirectory(prefix="apk-hunter-qa-") as root:
+            os.environ["APK_HUNTER_DATA_DIR"] = root
+            return _run(app, Path(root), check_cancel=sys.argv[1] == "--self-test-cancel")
+    return _run(app)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

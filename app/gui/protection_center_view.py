@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSpinBox,
     QSplitter,
+    QScrollArea,
     QStackedWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -80,6 +81,7 @@ from app.core.theme import (
     SP_4,
 )
 from app.core.yara_engine import get_yara_status
+from app.gui.worker_thread import WorkerThread
 from app.gui.components import (
     Badge,
     BentoPanel,
@@ -128,6 +130,7 @@ class _ProtectionWorker(QObject):
     def request_cancel(self) -> None:
         self._cancel_event.set()
 
+    @Slot()
     def run(self) -> None:
         try:
             res = run_protection_scan(
@@ -174,7 +177,7 @@ class ProtectionCenterView(QWidget):
         self._last_result: Optional[MalwareScanResult] = None
         self._last_target_path: Optional[Path] = None
         self._last_scan_mode: str = "Custom File Scan"
-        self._thread: Optional[QThread] = None
+        self._thread: Optional[WorkerThread] = None
         self._worker: Optional[_ProtectionWorker] = None
         self._active_progress: Optional[ProgressPanel] = None
         self._active_log: Optional[QTextEdit] = None
@@ -215,10 +218,13 @@ class ProtectionCenterView(QWidget):
 
         # Quick section switcher strip inside view
         strip = QHBoxLayout()
-        strip.setSpacing(SP_2)
+        strip.setSpacing(4)
         self._tab_buttons: List[Button] = []
         for idx, name in enumerate(SECTION_TITLES):
-            btn = Button(name, variant="secondary")
+            btn = Button(name, variant="section")
+            btn.setCheckable(True)
+            btn.setAutoExclusive(True)
+            btn.setChecked(idx == self._current_section)
             btn.clicked.connect(lambda _checked=False, i=idx: self.set_section(i))
             self._tab_buttons.append(btn)
             strip.addWidget(btn)
@@ -237,7 +243,10 @@ class ProtectionCenterView(QWidget):
         self._stack.addWidget(self._build_quarantine_page())   # 5
         self._stack.addWidget(self._build_history_page())      # 6
         self._stack.addWidget(self._build_settings_page())     # 7
-        root.addWidget(self._stack, 1)
+        self._section_scroll = QScrollArea()
+        self._section_scroll.setWidgetResizable(True)
+        self._section_scroll.setWidget(self._stack)
+        root.addWidget(self._section_scroll, 1)
 
     def _build_overview_page(self) -> QWidget:
         page = QWidget()
@@ -597,6 +606,7 @@ class ProtectionCenterView(QWidget):
         hdr = QHBoxLayout()
         lbl = QLabel("Protection Scan History (local persistent ledger across protection modes and malware scans).")
         lbl.setObjectName("Muted")
+        lbl.setWordWrap(True)
         hdr.addWidget(lbl, 1)
         self._h_rescan_btn = Button("Re-scan Selected", variant="primary")
         self._h_cancel_btn = Button("Cancel", variant="danger")
@@ -715,11 +725,13 @@ class ProtectionCenterView(QWidget):
 
     def set_section(self, index: int) -> None:
         idx = max(0, min(len(SECTION_TITLES) - 1, int(index)))
+        if idx != self._current_section:
+            self._section_scroll.verticalScrollBar().setValue(0)
         self._current_section = idx
         self._stack.setCurrentIndex(idx)
         self._section_badge.setText(f"Section: {SECTION_TITLES[idx]}")
         for i, btn in enumerate(self._tab_buttons):
-            btn.setEnabled(i != idx)
+            btn.setChecked(i == idx)
         if idx == 0:
             self.refresh_overview()
         elif idx == 4:
@@ -792,7 +804,7 @@ class ProtectionCenterView(QWidget):
         if not target.exists():
             self._notice.show_notice(f"Target path does not exist: {target}", level="error")
             return False
-        if self._thread is not None and self._thread.isRunning():
+        if self._thread is not None:
             self._notice.show_notice("A protection scan is already running.", level="warn")
             return False
 
@@ -820,7 +832,6 @@ class ProtectionCenterView(QWidget):
             self._settings.get("online_reputation_enabled")
             and self._settings.get("online_consent_confirmed")
         )
-        self._thread = QThread(self)
         self._worker = _ProtectionWorker(
             target,
             scan_mode=scan_mode,
@@ -828,13 +839,10 @@ class ProtectionCenterView(QWidget):
             yara_rules=self._yara_rule_paths or None,
             online_consent=consent,
         )
-        self._worker.moveToThread(self._thread)
-        self._thread.started.connect(self._worker.run)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.finished.connect(self._on_finished)
-        self._worker.failed.connect(self._on_failed)
-        self._worker.finished.connect(self._thread.quit)
-        self._worker.failed.connect(self._thread.quit)
+        self._worker.progress.connect(self._on_progress, Qt.QueuedConnection)
+        self._worker.finished.connect(self._on_finished, Qt.QueuedConnection)
+        self._worker.failed.connect(self._on_failed, Qt.QueuedConnection)
+        self._thread = WorkerThread(self, self._worker)
         self._thread.finished.connect(self._cleanup_thread)
         self._thread.start()
         return True
@@ -847,20 +855,18 @@ class ProtectionCenterView(QWidget):
             if getattr(self, "_active_cancel_btn", None) is not None:
                 self._active_cancel_btn.setEnabled(False)
 
-    def shutdown_worker(self, timeout_ms: int = 3000) -> None:
-        if self._worker is not None:
-            self._worker.request_cancel()
-        if self._thread is not None and self._thread.isRunning():
-            self._thread.quit()
-            self._thread.wait(timeout_ms)
+    def shutdown_worker(self, timeout_ms: int = 3000) -> bool:
+        return self._thread is None or self._thread.shutdown(timeout_ms)
 
+    @Slot()
     def _cleanup_thread(self) -> None:
-        if self._worker is not None:
-            self._worker.deleteLater()
-            self._worker = None
-        if self._thread is not None:
-            self._thread.deleteLater()
-            self._thread = None
+        thread = self.sender()
+        if thread is not self._thread or thread is None:
+            return
+        thread.wait()
+        thread.deleteLater()
+        self._worker = None
+        self._thread = None
         if getattr(self, "_active_start_btn", None) is not None:
             self._active_start_btn.setEnabled(True)
         if getattr(self, "_active_cancel_btn", None) is not None:

@@ -124,7 +124,37 @@ def _shield(p):
     _poly(p, (6.5, 9), (8.2, 10.8), (11.8, 7))
 
 
+def _network(p):
+    for x, y in ((9, 3), (3, 14), (15, 14)):
+        p.drawEllipse(QPointF(x, y), 2.1, 2.1)
+    _poly(p, (4, 12), (9, 8), (14, 12))
+    _line(p, 9, 5, 9, 8)
+
+
+def _code(p):
+    _poly(p, (5, 5), (1.5, 9), (5, 13))
+    _poly(p, (13, 5), (16.5, 9), (13, 13))
+    _line(p, 10.5, 3, 7.5, 15)
+
+
+def _pulse(p):
+    _poly(p, (1, 9), (5, 9), (7, 3), (10, 15), (13, 7), (15, 9), (17, 9))
+
+
+def _vault(p):
+    p.drawRoundedRect(QRectF(3, 7, 12, 9), 2, 2)
+    p.drawArc(QRectF(5, 1, 8, 11), 0, 180*16)
+    _line(p, 9, 10, 9, 13)
+
+
+def _layers(p):
+    _closed(p, (9, 2), (17, 6), (9, 10), (1, 6))
+    for y in (9, 12):
+        _poly(p, (1, y), (9, y+4), (17, y))
+
+
 _DRAWERS = {
+    "network": _network, "code": _code, "pulse": _pulse, "vault": _vault, "layers": _layers,
     "dashboard": _dashboard, "scanner": _scanner, "history": _history,
     "warning": _warning, "report": _report, "settings": _settings,
     "upload": _upload, "close": _close, "play": _play, "copy": _copy,

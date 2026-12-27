@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -37,6 +37,7 @@ from app.core.malware_scanner import (
 from app.core.malware_signatures import get_signature_stats
 from app.core.theme import ACCENT, AMBER, GRAY_1, GRAY_2, GRAY_4, GRAY_5, GRAY_6, GREEN, RED, SP_2, SP_3, SP_4
 from app.core.yara_engine import get_yara_status
+from app.gui.worker_thread import WorkerThread
 from app.gui.components import Badge, BentoPanel, Button, DataTable, NoticeLabel, ProgressPanel
 
 
@@ -61,6 +62,7 @@ class _MalwareWorker(QObject):
     def request_cancel(self) -> None:
         self._cancel_event.set()
 
+    @Slot()
     def run(self) -> None:
         try:
             res = scan_file_for_malware(
@@ -87,7 +89,7 @@ class VirusScannerView(QWidget):
         self._selected_path: Optional[Path] = None
         self._yara_rule_paths: List[Path] = []
         self._last_result: Optional[MalwareScanResult] = None
-        self._thread: Optional[QThread] = None
+        self._thread: Optional[WorkerThread] = None
         self._worker: Optional[_MalwareWorker] = None
         self._build_ui()
         self._refresh_engine_badges()
@@ -247,7 +249,7 @@ class VirusScannerView(QWidget):
         if not target.exists() or not target.is_file():
             self._notice.show_notice(f"File not found: {target}", level="error")
             return
-        if self._thread is not None and self._thread.isRunning():
+        if self._thread is not None:
             return
 
         self._table.setRowCount(0)
@@ -258,19 +260,15 @@ class VirusScannerView(QWidget):
         self._badge_verdict.setText("Verdict: Scanning...")
         self._progress.show_progress(0, f"Scanning {target.name}...")
 
-        self._thread = QThread(self)
         self._worker = _MalwareWorker(
             target,
             yara_rules=self._yara_rule_paths or None,
             use_clamav=self._clam_chk.isChecked(),
         )
-        self._worker.moveToThread(self._thread)
-        self._thread.started.connect(self._worker.run)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.finished.connect(self._on_finished)
-        self._worker.failed.connect(self._on_failed)
-        self._worker.finished.connect(self._thread.quit)
-        self._worker.failed.connect(self._thread.quit)
+        self._worker.progress.connect(self._on_progress, Qt.QueuedConnection)
+        self._worker.finished.connect(self._on_finished, Qt.QueuedConnection)
+        self._worker.failed.connect(self._on_failed, Qt.QueuedConnection)
+        self._thread = WorkerThread(self, self._worker)
         self._thread.finished.connect(self._cleanup_thread)
         self._thread.start()
 
@@ -280,21 +278,18 @@ class VirusScannerView(QWidget):
             self._log_box.append("Cancellation requested...")
             self._cancel_btn.setEnabled(False)
 
-    def shutdown_worker(self, timeout_ms: int = 3000) -> None:
-        """Cooperative shutdown hook for MainWindow.closeEvent."""
-        if self._worker is not None:
-            self._worker.request_cancel()
-        if self._thread is not None and self._thread.isRunning():
-            self._thread.quit()
-            self._thread.wait(timeout_ms)
+    def shutdown_worker(self, timeout_ms: int = 3000) -> bool:
+        return self._thread is None or self._thread.shutdown(timeout_ms)
 
+    @Slot()
     def _cleanup_thread(self) -> None:
-        if self._worker is not None:
-            self._worker.deleteLater()
-            self._worker = None
-        if self._thread is not None:
-            self._thread.deleteLater()
-            self._thread = None
+        thread = self.sender()
+        if thread is not self._thread or thread is None:
+            return
+        thread.wait()
+        thread.deleteLater()
+        self._worker = None
+        self._thread = None
         self._scan_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
 

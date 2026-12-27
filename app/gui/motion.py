@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import theme
+from app.gui.icons import make_icon
 
 PRESS, RELEASE, HOVER, ICON = 85, 145, 145, 180
 TAB, PAGE, ROW, PANEL, COUNT = 210, 210, 205, 260, 400
@@ -210,6 +211,19 @@ class MotionTabs(QTabWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setTabBar(SlidingBar(self))
+        self.setUsesScrollButtons(True)
+
+    def tabInserted(self, index):
+        super().tabInserted(index)
+        symbols = {
+            "Manifest Viewer": "code", "Permission Analysis": "shield",
+            "Active Scan Findings": "scanner", "Risk Prioritization": "warning",
+            "Audit Trail": "history", "Governance Dashboard": "dashboard",
+            "Overview & Impact": "pulse", "Remediation Guide": "report", "Learning Mode": "book",
+        }
+        icon = symbols.get(self.tabText(index))
+        if icon and self.tabIcon(index).isNull():
+            self.setTabIcon(index, make_icon(icon, theme.ACCENT))
 
 
 class PageEffect(QGraphicsEffect):

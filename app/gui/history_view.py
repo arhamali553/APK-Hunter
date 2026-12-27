@@ -76,6 +76,7 @@ class ScanHistoryView(QWidget):
         self._empty = EmptyState(
             "No scan history yet",
             "Completed APK and project ZIP scans are saved here automatically.",
+            artwork=True,
         )
         hist_panel.body.addWidget(self._empty)
 

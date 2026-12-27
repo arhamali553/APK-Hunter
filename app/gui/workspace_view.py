@@ -146,6 +146,7 @@ class WorkspaceView(QWidget):
         self._empty = EmptyState(
             "No workspaces yet",
             "Create a workspace to organize related projects.",
+            artwork=True,
         )
         self._panel.body.addWidget(self._empty)
 

@@ -101,8 +101,9 @@ class RiskPrioritizationView(QWidget):
         self._empty = EmptyState(
             "No Prioritized Findings Yet",
             "Run an APK or Source/Backend scan to compute deterministic risk prioritization scores.",
+            artwork=True,
         )
-        root.addWidget(self._empty)
+        root.addWidget(self._empty, 1)
 
         self._splitter = QSplitter(Qt.Horizontal)
         self._table = DataTable(["Score", "Priority", "Severity", "Confidence", "Proof", "Title", "File"])

@@ -200,8 +200,9 @@ class SecurityGraphView(QWidget):
         self._empty = EmptyState(
             "No Graph Evidence Available",
             "Run an APK or Source/Backend scan to generate traceable relationship nodes and edges.",
+            artwork=True,
         )
-        root.addWidget(self._empty)
+        root.addWidget(self._empty, 1)
 
         self._splitter = QSplitter(Qt.Horizontal)
         self._canvas = _GraphCanvas()

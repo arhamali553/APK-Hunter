@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QDateTime, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDateTimeEdit, QFrame, QHBoxLayout,
+    QAbstractItemView, QComboBox, QDateTimeEdit, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -49,13 +49,8 @@ def _parse_audit_timestamp(ts_str: str) -> Optional[datetime]:
 
 
 def _qdatetime_to_utc_aware(qdt) -> datetime:
-    """Convert a QDateTime to a UTC-aware datetime.
-
-    QDateTime.toPython() returns a timezone-naive datetime in local time.
-    We treat it as UTC to match the audit timestamps' reference frame.
-    """
-    naive = qdt.toPython()
-    return naive.replace(tzinfo=timezone.utc)
+    """Preserve the instant, including the local offset and DST at that date."""
+    return datetime.fromtimestamp(qdt.toMSecsSinceEpoch() / 1000, timezone.utc)
 
 
 class AuditView(QWidget):
@@ -92,7 +87,7 @@ class AuditView(QWidget):
 
         # --- Filters Panel ---
         filter_panel = BentoPanel("Filters")
-        filter_grid = QHBoxLayout()
+        filter_grid = QGridLayout()
         filter_grid.setSpacing(theme.SP_2)
 
         self._filter_event_type = CyberComboBox()
@@ -121,39 +116,40 @@ class AuditView(QWidget):
             "malware_quarantine_deleted",
         ])
         self._filter_event_type.currentTextChanged.connect(self._apply_filters)
-        filter_grid.addWidget(QLabel("Event Type:"))
-        filter_grid.addWidget(self._filter_event_type)
+        filter_grid.addWidget(QLabel("Event Type:"), 0, 0)
+        filter_grid.addWidget(self._filter_event_type, 0, 1)
 
         self._filter_workspace = CyberComboBox()
         self._filter_workspace.addItem("All Workspaces", "")
         self._filter_workspace.currentTextChanged.connect(self._apply_filters)
-        filter_grid.addWidget(QLabel("Workspace:"))
-        filter_grid.addWidget(self._filter_workspace)
+        filter_grid.addWidget(QLabel("Workspace:"), 0, 2)
+        filter_grid.addWidget(self._filter_workspace, 0, 3)
 
         self._filter_project = CyberLineEdit("Filter by project...")
         self._filter_project.textChanged.connect(self._apply_filters)
-        filter_grid.addWidget(QLabel("Project:"))
-        filter_grid.addWidget(self._filter_project)
+        filter_grid.addWidget(QLabel("Project:"), 0, 4)
+        filter_grid.addWidget(self._filter_project, 0, 5)
 
         self._filter_scan_id = CyberLineEdit("Filter by scan ID...")
         self._filter_scan_id.textChanged.connect(self._apply_filters)
-        filter_grid.addWidget(QLabel("Scan ID:"))
-        filter_grid.addWidget(self._filter_scan_id)
+        filter_grid.addWidget(QLabel("Scan ID:"), 1, 0)
+        filter_grid.addWidget(self._filter_scan_id, 1, 1)
 
-        from PySide6.QtCore import QDateTime
         self._date_from = CyberDateEdit()
         self._date_from.setDateTime(QDateTime.currentDateTime().addDays(-30))
         self._date_from.dateTimeChanged.connect(self._apply_filters)
-        filter_grid.addWidget(QLabel("From:"))
-        filter_grid.addWidget(self._date_from)
+        filter_grid.addWidget(QLabel("From:"), 1, 2)
+        filter_grid.addWidget(self._date_from, 1, 3)
 
         self._date_to = CyberDateEdit()
         self._date_to.setDateTime(QDateTime.currentDateTime())
-        self._date_to.dateTimeChanged.connect(self._apply_filters)
-        filter_grid.addWidget(QLabel("To:"))
-        filter_grid.addWidget(self._date_to)
+        self._follow_now = True
+        self._date_to.dateTimeChanged.connect(self._pin_end_date)
+        filter_grid.addWidget(QLabel("To:"), 1, 4)
+        filter_grid.addWidget(self._date_to, 1, 5)
 
-        filter_grid.addStretch(1)
+        for col in (1, 3, 5):
+            filter_grid.setColumnStretch(col, 1)
         filter_panel.body.addLayout(filter_grid)
         root.addWidget(filter_panel)
 
@@ -184,6 +180,7 @@ class AuditView(QWidget):
         self._empty = EmptyState(
             "No audit events found",
             "Audit events will appear here as scans, exports, and settings changes occur.",
+            artwork=True,
         )
         events_panel.body.addWidget(self._empty)
         self._empty.hide()
@@ -193,6 +190,10 @@ class AuditView(QWidget):
 
         self.refresh()
 
+    def _pin_end_date(self, _value):
+        self._follow_now = False
+        self._apply_filters()
+
     def refresh(self) -> None:
         """Reload audit events from disk."""
         # Verify integrity first
@@ -200,6 +201,9 @@ class AuditView(QWidget):
 
         # Load events
         self._all_events = get_recent_events(limit=2000)
+        if self._follow_now:
+            with QSignalBlocker(self._date_to):
+                self._date_to.setDateTime(QDateTime.currentDateTime())
         self._populate_workspace_filter()
         self._apply_filters()
 
@@ -232,6 +236,9 @@ class AuditView(QWidget):
         date_from = _qdatetime_to_utc_aware(self._date_from.dateTime())
         date_to = _qdatetime_to_utc_aware(self._date_to.dateTime())
 
+        # Both editors display minutes. Include the entire selected end minute.
+        date_from = date_from.replace(second=0, microsecond=0)
+        date_to = date_to.replace(second=0, microsecond=0) + timedelta(minutes=1)
         filtered = []
         for event in self._all_events:
             if event_type != "All Event Types" and event.get("event") != event_type:
@@ -247,7 +254,7 @@ class AuditView(QWidget):
             ts_str = event.get("ts", "")
             ts = _parse_audit_timestamp(ts_str)
             if ts is not None:
-                if ts < date_from or ts > date_to:
+                if ts < date_from or ts >= date_to:
                     continue
             # If timestamp parsing fails, don't filter by date (preserve existing safe behavior)
 

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from app.gui.motion import Counter, MotionButton, MotionTabs, RevealLabel
 from app.core import theme
 from app.gui.icons import make_icon
+from app.gui.security_art import CircuitShield
 
 
 def repolish(widget):
@@ -54,6 +55,7 @@ class Badge(QLabel):
     def __init__(self, text, level="neutral", parent=None):
         super().__init__(text, parent)
         self.setProperty("badge", "true")
+        self.setMaximumHeight(30)
         self.set_level(level)
 
     def set_level(self, level):
@@ -104,6 +106,26 @@ class StatusIndicator(QWidget):
         _repolish(self.dot)
 
 
+def section_symbol(title):
+    """Match recurring panel topics to the same glyph across views."""
+    text = title.lower()
+    for icon, keywords in (
+        ("vault", ("quarantine", "vault")),
+        ("network", ("topology", "graph", "dependenc")),
+        ("settings", ("preference", "setting", "filter", "configuration", "tools")),
+        ("book", ("lesson", "learn")),
+        ("folder", ("workspace", "project")),
+        ("history", ("history", "recent", "audit", "log")),
+        ("pulse", ("trend", "activity", "comparison", "delta", "coverage")),
+        ("warning", ("severity", "threat", "finding", "violation")),
+        ("scanner", ("scan", "analysis", "detection")),
+        ("report", ("report", "export", "evidence")),
+    ):
+        if any(word in text for word in keywords):
+            return icon
+    return "shield"
+
+
 class BentoPanel(QFrame):
     """Titled panel. Add content to `self.body`."""
 
@@ -119,8 +141,20 @@ class BentoPanel(QFrame):
         self.header.setSpacing(theme.SP_2)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("PanelTitle")
-        self.header.addWidget(self.title_label)
-        self.header.addStretch(1)
+        section_icon = {
+            "APK Analysis Workspace": "scanner", "Scan Controls": "settings",
+            "Security Findings": "warning", "Scan Progress": "play",
+            "Scan Logs": "report", "APK Manifest & Permissions": "shield",
+            "Security overview": "dashboard", "Getting Started": "upload",
+            "Severity Distribution": "warning", "Scan Summary": "report",
+            "Project Overview": "code",
+        }.get(title) or section_symbol(title)
+        if section_icon:
+            icon = QLabel()
+            icon.setPixmap(make_icon(section_icon, theme.ACCENT, size=18).pixmap(18, 18))
+            self.header.addWidget(icon)
+        self.title_label.setWordWrap(True)
+        self.header.addWidget(self.title_label, 1)
         outer.addLayout(self.header)
 
         self.body = QVBoxLayout()
@@ -132,15 +166,27 @@ class BentoPanel(QFrame):
 
 
 class EmptyState(QFrame):
-    def __init__(self, title, text, parent=None):
+    def __init__(self, title, text, parent=None, *, artwork=False):
         super().__init__(parent)
         self.setObjectName("EmptyState")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(theme.SP_4, theme.SP_4, theme.SP_4, theme.SP_4)
+        if artwork:
+            row = QHBoxLayout(self)
+            row.setContentsMargins(18, 10, 10, 10)
+            layout = QVBoxLayout()
+            layout.setAlignment(Qt.AlignVCenter)
+            row.addLayout(layout, 3)
+            emblem = CircuitShield()
+            emblem.setMaximumHeight(120)
+            row.addWidget(emblem, 2)
+        else:
+            layout = QVBoxLayout(self)
+            layout.setAlignment(Qt.AlignVCenter)
+            layout.setContentsMargins(theme.SP_4, theme.SP_4, theme.SP_4, theme.SP_4)
         layout.setSpacing(theme.SP_1)
 
         self.title_label = QLabel(title)
         self.title_label.setObjectName("PanelTitle")
+        self.title_label.setWordWrap(True)
         self.text_label = QLabel(text)
         self.text_label.setObjectName("Muted")
         self.text_label.setWordWrap(True)
@@ -157,11 +203,13 @@ class MetricTile(QFrame):
         self.setProperty("divider", "true" if divider else "false")
 
         layout = QVBoxLayout(self)
-        left = theme.SP_4 if divider else 0
-        layout.setContentsMargins(left, 0, 0, 0)
+        self.setProperty("summaryTile", "true")
+        self.setMaximumHeight(104)
+        layout.setContentsMargins(12, 9, 12, 9)
         layout.setSpacing(theme.SP_1)
 
         caption = QLabel(label)
+        caption.setWordWrap(True)
         caption.setObjectName("Muted")
         self.value_label = Counter(value)
         self.value_label.setObjectName("Metric")
@@ -242,15 +290,15 @@ class Sidebar(QFrame):
     ITEMS = [
         ("Dashboard", "dashboard"),              # 0  - COMMAND CENTER
         ("APK Analysis", "scanner"),             # 1  - SECURITY ANALYSIS
-        ("Source / Backend", "upload"),          # 2
+        ("Source / Backend", "code"),          # 2
         ("Findings", "warning"),                 # 3
         ("Remediation Center", "report"),        # 4
         ("Security Learning", "book"),           # 5
         ("Analysis History", "history"),         # 6
-        ("Security Graph", "dashboard"),         # 7  - SECURITY INTELLIGENCE
-        ("SBOM & Dependencies", "report"),       # 8
+        ("Security Graph", "network"),         # 7  - SECURITY INTELLIGENCE
+        ("SBOM & Dependencies", "layers"),       # 8
         ("Malware Analysis", "shield"),          # 9
-        ("Security Regression", "history"),      # 10
+        ("Security Regression", "pulse"),      # 10
         ("Workspaces", "folder"),                # 11 - PROJECT MANAGEMENT
         ("Reports", "report"),                   # 12
         ("Policies", "shield"),                  # 13 - ADVANCED
@@ -261,7 +309,7 @@ class Sidebar(QFrame):
         ("Full Scan", "scanner"),                # 18
         ("Custom Scan", "upload"),               # 19
         ("Threat Results", "warning"),           # 20
-        ("Quarantine", "folder"),                # 21
+        ("Quarantine", "vault"),                # 21
         ("Scan History", "history"),             # 22
         ("Protection Settings", "settings"),     # 23
     ]
@@ -278,12 +326,19 @@ class Sidebar(QFrame):
 
         self.brand = QLabel("APK Hunter")
         self.brand.setObjectName("Brand")
-        self.brand.setContentsMargins(theme.SP_3, 0, 0, 0)
-        layout.addWidget(self.brand)
-        self._brand_sub = QLabel("CYBER COMMAND CENTER")
+        identity = QHBoxLayout()
+        identity.setContentsMargins(4, 0, 0, 0)
+        self._mark = CircuitShield(compact=True)
+        identity.addWidget(self._mark)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        names.addWidget(self.brand)
+        self._brand_sub = QLabel("ANDROID SECURITY")
         self._brand_sub.setObjectName("SectionHeader")
-        self._brand_sub.setContentsMargins(theme.SP_3, 0, 0, 0)
-        layout.addWidget(self._brand_sub)
+        self._brand_sub.setStyleSheet(f"padding:0; color:{theme.ACCENT};")
+        names.addWidget(self._brand_sub)
+        identity.addLayout(names, 1)
+        layout.addLayout(identity)
         layout.addSpacing(theme.SP_2)
 
         # Navigation section inside scroll area so all items fit on any screen height
@@ -294,7 +349,8 @@ class Sidebar(QFrame):
         self._nav_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._nav_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         nav_container = QWidget()
-        nav_container.setStyleSheet("background: transparent;")
+        nav_container.setObjectName("NavBody")
+        nav_container.setStyleSheet("QWidget#NavBody { background: transparent; }")
         nav_layout = QVBoxLayout(nav_container)
         nav_layout.setContentsMargins(0, 0, 0, 0)
         nav_layout.setSpacing(theme.SP_1)
@@ -317,7 +373,7 @@ class Sidebar(QFrame):
                 sh.setObjectName("SectionHeader")
                 nav_layout.addWidget(sh)
                 self._section_headers.append(sh)
-            button = Button(label, "nav", icon)
+            button = Button(label.replace("&", "&&"), "nav", icon)
             button.setCheckable(True)
             button.setToolTip(label)
             self.group.addButton(button, index)
@@ -375,13 +431,14 @@ class Sidebar(QFrame):
             self.COLLAPSED_WIDTH if collapsed else self.EXPANDED_WIDTH
         )
         self.brand.setText("AH" if collapsed else "APK Hunter")
+        self._mark.setVisible(not collapsed)
         if hasattr(self, "_brand_sub"):
             self._brand_sub.setVisible(not collapsed)
         for sh in getattr(self, "_section_headers", []):
             sh.setVisible(not collapsed)
         for button, (label, _) in zip(self._buttons, self.ITEMS):
             button.setAccessibleName(label)
-            button.setText("" if collapsed else label)
+            button.setText("" if collapsed else label.replace("&", "&&"))
             button.setToolTip(label if collapsed else "")
         self.toggle.setText("" if collapsed else "Collapse")
         self.toggle.setAccessibleName("Expand" if collapsed else "Collapse")
@@ -455,7 +512,13 @@ class TopBar(QFrame):
         row.setContentsMargins(theme.SP_6, 0, theme.SP_6, 0)
         row.setSpacing(theme.SP_3)
 
+        self.page_icon = QLabel()
+        self.page_icon.setObjectName("PageIcon")
+        self.page_icon.setFixedSize(34, 34)
+        self.page_icon.setAlignment(Qt.AlignCenter)
+        row.addWidget(self.page_icon)
         self.title = QLabel("Dashboard")
+        self.set_title("Dashboard")
         self.title.setObjectName("PageTitle")
         row.addWidget(self.title)
         row.addStretch(1)
@@ -471,6 +534,9 @@ class TopBar(QFrame):
 
         self.workspace_badge = Badge("Workspace: All", "busy")
         row.addWidget(self.workspace_badge)
+        for badge in (self.workspace_badge, self.project_badge):
+            badge.setFixedHeight(28)
+            badge.setAlignment(Qt.AlignCenter)
 
         self.status = StatusIndicator("Ready", "ok")
         row.addWidget(self.status)
@@ -494,6 +560,8 @@ class TopBar(QFrame):
 
     def set_title(self, text):
         self.title.setText(text)
+        icon = dict(Sidebar.ITEMS).get(text, "shield")
+        self.page_icon.setPixmap(make_icon(icon, theme.ACCENT, size=20).pixmap(20, 20))
 
     def set_project(self, name: str):
         label = name.strip() if isinstance(name, str) and name.strip() else "None"
@@ -725,6 +793,7 @@ class SeverityBadge(QLabel):
     def __init__(self, severity: str = "Informational", parent=None):
         super().__init__(parent)
         self.setProperty("badge", "true")
+        self.setMaximumHeight(30)
         self.set_severity(severity)
 
     def set_severity(self, severity: str) -> None:
@@ -755,6 +824,7 @@ class StatusBadge(QLabel):
     def __init__(self, status: str = "idle", parent=None):
         super().__init__(parent)
         self.setProperty("badge", "true")
+        self.setMaximumHeight(30)
         self.set_status(status)
 
     def set_status(self, status: str) -> None:

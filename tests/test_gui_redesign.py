@@ -117,3 +117,22 @@ def test_dashboard_command_banner_empty_and_populated():
     assert "1 Critical, 1 High" in dash._posture_lbl.text()
     dash.cyber_globe.stop_animation()
 
+
+def test_dashboard_keyboard_and_latest_target():
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dash = DashboardView()
+    dash.refresh(history=[
+        {"scan_id": tag, "file_name": tag + ".apk", "total_findings": 0,
+         "severity_counts": {}, "result_snapshot": {"findings": []}}
+        for tag in ("latest", "previous")
+    ])
+    assert "latest.apk" in dash._summary.text()
+    assert "Delta vs Previous Scan" in dash._posture_lbl.text()
+    selected = []
+    dash.severity_filter_requested.connect(selected.append)
+    QTest.keyClick(dash.severity_cards["High"], Qt.Key_Return)
+    QTest.keyClick(dash.severity_cards["Critical"], Qt.Key_Space)
+    assert selected == ["High", "Critical"]
+    dash.cyber_globe.stop_animation()

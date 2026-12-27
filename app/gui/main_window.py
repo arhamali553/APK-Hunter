@@ -450,6 +450,7 @@ class MainWindow(QMainWindow):
         self._ws_empty = EmptyState(
             "No input file selected",
             "Drag & drop an .apk or project .zip file (up to 2 GB) here, or browse to begin analysis.",
+            artwork=True,
         )
         self._ws_empty.setProperty("dropTarget", "true")
         panel.body.addWidget(self._ws_empty)
@@ -523,7 +524,7 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         actions.setSpacing(theme.SP_2)
 
-        self._btn_browse = Button("Browse APK", "default", "upload")
+        self._btn_browse = Button("Browse APK", "primary", "upload")
         self._btn_browse.clicked.connect(self._on_browse)
         self._btn_reset = Button("Reset", "ghost", "close")
         self._btn_reset.clicked.connect(self._on_reset)
@@ -590,7 +591,7 @@ class MainWindow(QMainWindow):
             1: "Select Standard Scan",
             2: "Select & run Deep Scan (Ctrl+Shift+F5)",
         }
-        mode_icons = ["play", "play", "play"]  # icons for Quick, Standard, Deep
+        mode_icons = ["play", "scanner", "shield"]  # icons for Quick, Standard, Deep
         for i, (name, desc) in enumerate(_SCAN_MODES):
             btn = Button(name, "nav", mode_icons[i])
             btn.setCheckable(True)
@@ -805,6 +806,7 @@ class MainWindow(QMainWindow):
             "Double-click for Beginner Explanation, Remediation & Learning Mode | Right-click for False Positive status (Esc to close)."
         )
         hint.setObjectName("Muted")
+        hint.setWordWrap(True)
         panel.body.addWidget(hint)
 
         ctx_note = QLabel(
@@ -986,6 +988,7 @@ class MainWindow(QMainWindow):
         self._sb_empty = EmptyState(
             "No source files loaded",
             "Load a project archive (.zip) or select source files to begin analysis.",
+            artwork=True,
         )
         panel.body.addWidget(self._sb_empty)
 
@@ -1027,10 +1030,10 @@ class MainWindow(QMainWindow):
         panel.body.addWidget(self._sb_error)
 
         # Action buttons
-        actions = QHBoxLayout()
+        actions = QGridLayout()
         actions.setSpacing(theme.SP_2)
 
-        self._sb_btn_load_archive = Button("Load Project Archive (.zip)", "default", "upload")
+        self._sb_btn_load_archive = Button("Load Project Archive (.zip)", "primary", "upload")
         self._sb_btn_load_archive.clicked.connect(self._on_sb_load_archive)
         self._sb_btn_load_archive.setToolTip("Select a ZIP project archive for analysis")
 
@@ -1046,11 +1049,12 @@ class MainWindow(QMainWindow):
         self._sb_btn_clear.clicked.connect(self._on_sb_clear)
         self._sb_btn_clear.setVisible(False)
 
-        actions.addWidget(self._sb_btn_load_archive)
-        actions.addWidget(self._sb_btn_load_files)
-        actions.addWidget(self._sb_btn_load_dir)
-        actions.addWidget(self._sb_btn_clear)
-        actions.addStretch(1)
+        actions.addWidget(self._sb_btn_load_archive, 0, 0)
+        actions.addWidget(self._sb_btn_load_files, 0, 1)
+        actions.addWidget(self._sb_btn_load_dir, 1, 0)
+        actions.addWidget(self._sb_btn_clear, 1, 1)
+        actions.setColumnStretch(0, 1)
+        actions.setColumnStretch(1, 1)
         panel.body.addLayout(actions)
 
         return panel
@@ -1075,7 +1079,7 @@ class MainWindow(QMainWindow):
             1: "Standard Scan — Full source + backend rules",
             2: "Deep Scan — Extended rules + cross-file analysis",
         }
-        mode_icons = ["play", "play", "play"]
+        mode_icons = ["play", "scanner", "shield"]
         for i, (name, desc) in enumerate(_SCAN_MODES):
             btn = Button(name, "nav", mode_icons[i])
             btn.setCheckable(True)
@@ -1283,6 +1287,7 @@ class MainWindow(QMainWindow):
             "Double-click for Beginner Explanation, Remediation & Learning Mode | Right-click for False Positive status (Esc to close)."
         )
         hint.setObjectName("Muted")
+        hint.setWordWrap(True)
         panel.body.addWidget(hint)
 
         sb_ctx_note = QLabel(
@@ -2707,12 +2712,10 @@ class MainWindow(QMainWindow):
                 self._sb_scan_worker.request_cancel()
             if self._hash_worker is not None:
                 self._hash_worker.request_cancel()
-            if hasattr(self, "_virus_scanner_view"):
-                self._virus_scanner_view.shutdown_worker()
-            if hasattr(self, "_protection_center_view"):
-                self._protection_center_view.shutdown_worker()
-            if hasattr(self, "_sbom_view"):
-                self._sbom_view.shutdown_worker()
+            pending = False
+            for view in (self._virus_scanner_view, self._protection_center_view, self._sbom_view):
+                if not view.shutdown_worker(timeout_ms=100):
+                    pending = True
             if self._export_worker is not None:
                 self._export_worker.request_cancel()
 
@@ -2738,21 +2741,31 @@ class MainWindow(QMainWindow):
 
             # Wait responsively for threads to finish (never call terminate()).
             if not self._wait_for_thread_responsive(self._scan_thread, timeout_ms=4000):
+                pending = True
                 self._scan_log.append_log(
                     "Scan thread did not finish within shutdown timeout.", "WARN"
                 )
             if not self._wait_for_thread_responsive(getattr(self, "_sb_scan_thread", None), timeout_ms=4000):
+                pending = True
                 self._scan_log.append_log(
                     "Source/Backend scan thread did not finish within shutdown timeout.", "WARN"
                 )
             if not self._wait_for_thread_responsive(self._hash_thread, timeout_ms=2000):
+                pending = True
                 self._scan_log.append_log(
                     "Hash thread did not finish within shutdown timeout.", "WARN"
                 )
             if not self._wait_for_thread_responsive(self._export_thread, timeout_ms=3000):
+                pending = True
                 self._scan_log.append_log(
                     "Export thread did not finish within shutdown timeout.", "WARN"
                 )
+
+            if pending:
+                # A timeout does not transfer ownership of running threads.
+                event.ignore()
+                QTimer.singleShot(100, self, self.close)
+                return
 
             # Close detail dialog if open.
             if self._detail_dialog is not None and self._detail_dialog.isVisible():

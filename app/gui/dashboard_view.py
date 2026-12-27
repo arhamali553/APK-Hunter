@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.gui.security_art import CircuitShield
 from app.gui.motion import Counter, SpotlightCard
 from app.core import theme
 from app.core.scan_history import (
@@ -84,7 +85,18 @@ class ClickableSeverityCard(SpotlightCard):
         self._value = Counter("0")
         self._value.setObjectName("Metric")
         color = _SEV_COLORS.get(severity, theme.GRAY_6)
-        self._value.setStyleSheet(f"color: {color};")
+        self._value.setStyleSheet(f"color:{color}; font-size:28px; font-weight:700;")
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(f"Filter {severity} findings")
+        self.setStyleSheet(f"""
+            QFrame#MetricTile[clickable="true"] {{
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #24{color[1:]},stop:1 #0E192B);
+                border:1px solid #45{color[1:]}; border-top:2px solid {color}; border-radius:9px;
+            }}
+            QFrame#MetricTile[clickable="true"]:hover, QFrame#MetricTile[clickable="true"]:focus {{
+                border:2px solid {color};
+            }}
+        """)
 
         self._hint = QLabel("Click to filter")
         self._hint.setObjectName("Muted")
@@ -98,6 +110,13 @@ class ClickableSeverityCard(SpotlightCard):
 
     def value_text(self) -> str:
         return self._value.text()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.clicked.emit(self.severity)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -142,24 +161,28 @@ class DashboardView(QWidget):
         banner_lay.setSpacing(theme.SP_3)
         banner_txt = QVBoxLayout()
         banner_txt.setSpacing(2)
-        b_title = QLabel("CYBER INTELLIGENCE COMMAND CENTER")
-        b_title.setStyleSheet(f"color: {theme.ACCENT}; font-size: 13px; font-weight: 700; letter-spacing: 1px;")
-        self._workflow_lbl = QLabel(
-            "Developer Assistant: Scan Project → Understand Findings → Learn the Risk → "
-            "Get Fix Instructions → Apply Fix → Re-scan → Verify Results"
-        )
+        eyebrow = QLabel("SECURITY OPERATIONS")
+        eyebrow.setStyleSheet(f"color:{theme.ACCENT};font-weight:700;font-size:11px;letter-spacing:2px;")
+        b_title = QLabel("Security intelligence")
+        b_title.setStyleSheet("font-size:26px;font-weight:700;")
+        self._workflow_lbl = QLabel("Scan a project, review findings, apply fixes and verify the results.")
         self._workflow_lbl.setObjectName("Muted")
         self._workflow_lbl.setWordWrap(True)
-        self._posture_lbl = QLabel("Awaiting scan telemetry — load an APK or Source/Backend project to begin.")
-        self._posture_lbl.setObjectName("Muted")
+        self._summary = QLabel()
+        self._summary.setTextFormat(Qt.PlainText)
+        self._summary.setWordWrap(True)
+        self._summary.setStyleSheet(f"color:{theme.ACCENT_HOVER}; font-size:13px;")
+        banner_txt.addWidget(eyebrow)
         banner_txt.addWidget(b_title)
         banner_txt.addWidget(self._workflow_lbl)
-        banner_txt.addWidget(self._posture_lbl)
-        banner_lay.addLayout(banner_txt, 1)
+        banner_txt.addSpacing(5)
+        banner_txt.addWidget(self._summary)
+        banner_lay.addLayout(banner_txt, 3)
+        banner_lay.addWidget(CircuitShield(), 1)
         root.addWidget(banner)
 
         # --- Overview Metrics ---
-        overview_panel = BentoPanel("Security Operations Overview (Latest Scan)")
+        overview_panel = BentoPanel("Security overview")
         self._btn_go_scan = Button("Open Analysis Workspace", "primary", "scanner")
         self._btn_go_scan.clicked.connect(lambda: self.open_workspace_requested.emit())
         overview_panel.add_header_widget(self._btn_go_scan)
@@ -338,6 +361,7 @@ class DashboardView(QWidget):
             )
         else:
             self._posture_lbl.setText("Awaiting scan telemetry — load an APK or Source/Backend project to begin.")
+        self._summary.setText(self._posture_lbl.text() if has_scans else "No scans yet. Open the analysis workspace to get started.")
         self._empty_panel.setVisible(not has_scans)
         self._topology_panel.setVisible(has_scans)
         self._donut_panel.setVisible(has_scans)

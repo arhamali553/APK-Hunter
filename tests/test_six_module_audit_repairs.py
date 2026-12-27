@@ -261,6 +261,7 @@ def test_regression_incompatible_and_false_positive_filtering():
     assert comp_fp.net_risk_delta == 0
 
 
+@pytest.mark.usefixtures("gui_clamav_database")
 def test_sbom_view_and_virus_scanner_view_workers(tmp_path: Path):
     app = QApplication.instance()
     proj = tmp_path / "sbom_proj"

@@ -73,6 +73,7 @@ class ReportsView(QWidget):
         self._empty = EmptyState(
             "No Scans Available to Export",
             "Run an APK or Source/Backend scan (or load one from Analysis History) to generate security reports.",
+            artwork=True,
         )
         root.addWidget(self._empty)
 

@@ -96,8 +96,9 @@ class RegressionView(QWidget):
         self._empty = EmptyState(
             "Need at Least Two Scans to Verify Fixes",
             "Scan your project, apply fixes manually, then re-scan the same APK or Source/Backend project to verify results.",
+            artwork=True,
         )
-        root.addWidget(self._empty)
+        root.addWidget(self._empty, 1)
 
         self._content_box = QWidget()
         clay = QVBoxLayout(self._content_box)

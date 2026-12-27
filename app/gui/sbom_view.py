@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from app.core.dependency_intelligence import analyze_dependencies
 from app.core.sbom import SBOMComponent, export_sbom, extract_dependencies_from_path
 from app.core.theme import AMBER, GRAY_2, GRAY_4, GREEN, ORANGE, RED, SP_2, SP_3, SP_4
+from app.gui.worker_thread import WorkerThread
 from app.gui.components import BentoPanel, Button, DataTable, EmptyState, MetricTile, NoticeLabel
 
 
@@ -38,6 +39,7 @@ class _SBOMWorker(QObject):
     def request_cancel(self) -> None:
         self._cancel_event.set()
 
+    @Slot()
     def run(self) -> None:
         try:
             if self._cancel_event.is_set():
@@ -60,7 +62,7 @@ class SBOMView(QWidget):
         self._project_name: str = "APK Hunter Project"
         self._components: List[SBOMComponent | Dict[str, Any]] = []
         self._analysis: Dict[str, Any] = {}
-        self._thread: Optional[QThread] = None
+        self._thread: Optional[WorkerThread] = None
         self._worker: Optional[_SBOMWorker] = None
         self._last_loaded_key: str = ""
         self._build_ui()
@@ -120,8 +122,9 @@ class SBOMView(QWidget):
         self._empty = EmptyState(
             "No Dependencies Extracted",
             "Run a scan or click 'Inspect Target...' to analyze build.gradle, pom.xml, package.json, requirements.txt, or APK libraries.",
+            artwork=True,
         )
-        root.addWidget(self._empty)
+        root.addWidget(self._empty, 1)
 
         self._splitter = QSplitter(Qt.Vertical)
         comp_panel = BentoPanel("Extracted Components")
@@ -205,7 +208,7 @@ class SBOMView(QWidget):
         if not path.exists():
             self._notice.show_notice(f"Target not found: {path}", level="error")
             return False
-        if self._thread is not None and self._thread.isRunning():
+        if self._thread is not None:
             return False
 
         proj = project_name or path.name
@@ -213,14 +216,10 @@ class SBOMView(QWidget):
         self._cancel_btn.setEnabled(True)
         self._notice.show_notice(f"Extracting SBOM dependencies from {path.name}...", level="info")
 
-        self._thread = QThread(self)
         self._worker = _SBOMWorker(path, proj)
-        self._worker.moveToThread(self._thread)
-        self._thread.started.connect(self._worker.run)
-        self._worker.finished.connect(self._on_worker_finished)
-        self._worker.failed.connect(self._on_worker_failed)
-        self._worker.finished.connect(self._thread.quit)
-        self._worker.failed.connect(self._thread.quit)
+        self._worker.finished.connect(self._on_worker_finished, Qt.QueuedConnection)
+        self._worker.failed.connect(self._on_worker_failed, Qt.QueuedConnection)
+        self._thread = WorkerThread(self, self._worker)
         self._thread.finished.connect(self._cleanup_worker)
         self._thread.start()
         return True
@@ -231,20 +230,18 @@ class SBOMView(QWidget):
             self._notice.show_notice("Cancelling SBOM extraction...", level="warn")
             self._cancel_btn.setEnabled(False)
 
-    def shutdown_worker(self, timeout_ms: int = 3000) -> None:
-        if self._worker is not None:
-            self._worker.request_cancel()
-        if self._thread is not None and self._thread.isRunning():
-            self._thread.quit()
-            self._thread.wait(timeout_ms)
+    def shutdown_worker(self, timeout_ms: int = 3000) -> bool:
+        return self._thread is None or self._thread.shutdown(timeout_ms)
 
+    @Slot()
     def _cleanup_worker(self) -> None:
-        if self._worker is not None:
-            self._worker.deleteLater()
-            self._worker = None
-        if self._thread is not None:
-            self._thread.deleteLater()
-            self._thread = None
+        thread = self.sender()
+        if thread is not self._thread or thread is None:
+            return
+        thread.wait()
+        thread.deleteLater()
+        self._worker = None
+        self._thread = None
         self._load_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
 
