@@ -19,21 +19,31 @@ from PySide6.QtWidgets import QApplication
 
 
 def _run(app, profile=None, *, check_cancel=False, check_intro=False):
-    from PySide6.QtCore import QSettings, QTimer
-
-    if profile is None or check_intro:
-        from app.gui.welcome_dialog import show_welcome
-        if not show_welcome(app, auto_continue=check_intro):
-            return 0 if profile is None else 4
+    from PySide6.QtCore import QEventLoop, QSettings, QTimer
 
     from app.gui.main_window import MainWindow
 
     settings = QSettings(str(profile / "qa.ini"), QSettings.IniFormat) if profile else None
     window = MainWindow(settings=settings)
+    stack = None
+    if profile is None or check_intro:
+        from app.gui.welcome_dialog import install_welcome
+        stack = install_welcome(window)
+        if check_intro:
+            stack.welcome.ready.connect(lambda: QTimer.singleShot(0, stack.welcome.continue_button.click))
+            intro_loop = QEventLoop()
+            stack.completed.connect(intro_loop.quit)
+            QTimer.singleShot(15000, intro_loop.quit)
     window.show()
     if check_intro:
-        app.processEvents()
-        passed = window.isVisible() and window.windowTitle() == "APK Hunter | Android Security Analyzer"
+        intro_loop.exec()
+        visible_windows = [widget for widget in app.topLevelWidgets() if widget.isVisible()]
+        passed = (
+            stack.finished and stack.dashboard.isVisible() and not stack.welcome.isVisible()
+            and window.isVisible() and visible_windows == [window]
+            and stack.dashboard.geometry() == stack.rect()
+            and window.windowTitle() == "APK Hunter | Android Security Analyzer"
+        )
         window.close()
         app.processEvents()
         return 0 if passed else 5

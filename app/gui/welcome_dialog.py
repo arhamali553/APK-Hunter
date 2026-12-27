@@ -1,8 +1,8 @@
-"""Branded, non-blocking welcome screen shown before the main window."""
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QTimer, Qt, Signal
-from PySide6.QtGui import QCursor
+"""Branded intro and slide transition inside the existing main window."""
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QTimer, Qt, Signal, QVariantAnimation
+from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QGraphicsOpacityEffect, QLabel, QProgressBar,
+    QGraphicsOpacityEffect, QLabel, QProgressBar,
     QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -13,22 +13,21 @@ from app.gui.security_art import CircuitShield
 INTRO_DURATION_MS = 2500
 
 
-class WelcomeDialog(QDialog):
+class WelcomePage(QWidget):
     """Play one intro animation, then wait for an explicit Continue action."""
 
     ready = Signal()
+    continue_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("apkHunterWelcome")
-        self.setWindowTitle("Welcome to APK Hunter")
-        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
-        self.resize(620, 440)
-        self.setMinimumSize(480, 380)
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self._started = False
         self._ready = False
+        self._continuing = False
         self.setStyleSheet(f"""
-            QDialog#apkHunterWelcome {{
+            QWidget#apkHunterWelcome {{
                 background: {theme.GRAY_0};
                 color: {theme.GRAY_6};
                 font-family: "{theme.FONT_SANS}";
@@ -36,7 +35,7 @@ class WelcomeDialog(QDialog):
             QLabel {{ color: {theme.GRAY_6}; background: transparent; }}
             QLabel#introEyebrow {{ color: {theme.ACCENT}; font-size: 12px;
                                   font-weight: 600; letter-spacing: 2px; }}
-            QLabel#introTitle {{ font-size: 32px; font-weight: 700; }}
+            QLabel#introTitle {{ font-size: 42px; font-weight: 700; }}
             QLabel#introSubtitle {{ color: {theme.GRAY_5}; font-size: 15px; }}
             QLabel#introStatus {{ color: {theme.GRAY_5}; font-size: 12px; }}
             QProgressBar {{ background: {theme.GRAY_2}; border: 0;
@@ -67,7 +66,7 @@ class WelcomeDialog(QDialog):
         brand_layout.addWidget(eyebrow)
 
         logo = CircuitShield(brand)
-        logo.setFixedSize(250, 108)
+        logo.setFixedSize(330, 138)
         logo.setAccessibleName("APK Hunter shield logo")
         brand_layout.addWidget(logo, alignment=Qt.AlignHCenter)
         title = QLabel("APK HUNTER", brand)
@@ -90,7 +89,7 @@ class WelcomeDialog(QDialog):
         self._fade.setEasingCurve(QEasingCurve.OutCubic)
 
         self.progress = QProgressBar(self)
-        self.progress.setFixedSize(220, 4)
+        self.progress.setFixedSize(260, 4)
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
         self.progress.setAccessibleName("Intro animation")
@@ -109,7 +108,7 @@ class WelcomeDialog(QDialog):
         self.continue_button = QPushButton("Continue", self)
         self.continue_button.setObjectName("introContinue")
         self.continue_button.setAccessibleName("Continue to APK Hunter")
-        self.continue_button.setMinimumSize(200, 48)
+        self.continue_button.setMinimumSize(220, 48)
         self.continue_button.setCursor(QCursor(Qt.PointingHandCursor))
         self.continue_button.setDefault(False)
         self.continue_button.setAutoDefault(False)
@@ -118,14 +117,17 @@ class WelcomeDialog(QDialog):
         self.continue_button.setSizePolicy(policy)
         self.continue_button.setEnabled(False)
         self.continue_button.hide()
-        self.continue_button.clicked.connect(self.accept)
+        self.continue_button.clicked.connect(self._continue)
         layout.addWidget(self.continue_button, alignment=Qt.AlignHCenter)
         layout.addStretch(1)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._finish_intro)
-        self.finished.connect(self._stop_intro)
+        for key in (Qt.Key_Return, Qt.Key_Enter):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self._continue)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -150,31 +152,113 @@ class WelcomeDialog(QDialog):
         self.status.setText("Ready to continue")
         self.continue_button.show()
         self.continue_button.setEnabled(True)
-        self.continue_button.setAutoDefault(True)
-        self.continue_button.setDefault(True)
         self.continue_button.setFocus(Qt.OtherFocusReason)
         self.ready.emit()
 
-    def accept(self):
-        if self._ready:
-            super().accept()
+    def _continue(self):
+        if not self._ready or self._continuing:
+            return
+        self._continuing = True
+        self.continue_button.setEnabled(False)
+        self.continue_requested.emit()
 
-    def _stop_intro(self, _result):
+    def stop_intro(self):
         self._timer.stop()
         self._fade.stop()
         self._progress_animation.stop()
 
 
-def show_welcome(app, *, auto_continue=False):
-    """Keep the application alive while the dialog is the only window."""
-    previous = app.quitOnLastWindowClosed()
-    app.setQuitOnLastWindowClosed(False)
-    try:
-        theme.load_fonts()
-        dialog = WelcomeDialog()
-        if auto_continue:
-            # Only used by an isolated packaged smoke test.
-            dialog.ready.connect(lambda: QTimer.singleShot(0, dialog.continue_button.click))
-        return dialog.exec() == QDialog.Accepted
-    finally:
-        app.setQuitOnLastWindowClosed(previous)
+SLIDE_DURATION_MS = 460
+
+
+class StartupStack(QWidget):
+    """The central widget of MainWindow throughout the entire startup flow.
+
+    Both pages are children of the same window. During the transition, the
+    welcome page moves left and the actual dashboard enters from the right.
+    """
+
+    completed = Signal()
+
+    def __init__(self, window, dashboard, shortcuts):
+        super().__init__(window)
+        self.setObjectName("apkHunterStartupStack")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(f"QWidget#apkHunterStartupStack {{ background: {theme.GRAY_0}; }}")
+        self._window = window
+        self.dashboard = dashboard
+        self.dashboard.setParent(self)
+        self._dashboard_enabled = dashboard.isEnabled()
+        self.dashboard.setEnabled(False)
+        self.dashboard.hide()
+        self.welcome = WelcomePage(self)
+        self.welcome.continue_requested.connect(self._start_slide)
+        self._shortcuts = [(shortcut, shortcut.isEnabled()) for shortcut in shortcuts]
+        for shortcut, _ in self._shortcuts:
+            shortcut.setEnabled(False)
+        self._accept_drops = window.acceptDrops()
+        window.setAcceptDrops(False)
+        self._fraction = 0.0
+        self.finished = False
+        self._sliding = False
+        self._slide = QVariantAnimation(self)
+        self._slide.setDuration(SLIDE_DURATION_MS)
+        self._slide.setStartValue(0.0)
+        self._slide.setEndValue(1.0)
+        self._slide.setEasingCurve(QEasingCurve.InOutCubic)
+        self._slide.valueChanged.connect(self._position_pages)
+        self._slide.finished.connect(self._finish_slide)
+        self._position_pages(0.0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_pages(self._fraction)
+
+    def _position_pages(self, fraction):
+        self._fraction = float(fraction)
+        width, height = self.width(), self.height()
+        offset = round(width * self._fraction)
+        if self.finished:
+            self.dashboard.setGeometry(self.rect())
+            return
+        self.welcome.setGeometry(QRect(-offset, 0, width, height))
+        self.dashboard.setGeometry(QRect(width - offset, 0, width, height))
+
+    def _start_slide(self):
+        if self.finished or self._sliding:
+            return
+        self._sliding = True
+        self.welcome.stop_intro()
+        if theme.is_reduced_motion():
+            self._finish_slide()
+            return
+        self.dashboard.show()
+        self.dashboard.raise_()
+        self.welcome.raise_()
+        self._slide.start()
+
+    def _finish_slide(self):
+        if self.finished:
+            return
+        self.finished = True
+        self._sliding = False
+        self._fraction = 1.0
+        self.welcome.hide()
+        self.dashboard.setGeometry(self.rect())
+        self.dashboard.setEnabled(self._dashboard_enabled)
+        self.dashboard.show()
+        self.dashboard.raise_()
+        for shortcut, enabled in self._shortcuts:
+            shortcut.setEnabled(enabled)
+        self._window.setAcceptDrops(self._accept_drops)
+        self.dashboard.setFocus(Qt.OtherFocusReason)
+        self.completed.emit()
+
+
+def install_welcome(window):
+    """Wrap the existing dashboard without creating a second top-level window."""
+    shortcuts = window.findChildren(QShortcut)
+    dashboard = window.takeCentralWidget()
+    stack = StartupStack(window, dashboard, shortcuts)
+    window.setCentralWidget(stack)
+    return stack
