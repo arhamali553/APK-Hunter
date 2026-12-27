@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.gui.motion import Counter, SpotlightCard
 from app.core import theme
 from app.core.scan_history import (
     SEVERITY_KEYS,
@@ -61,7 +62,7 @@ def _count_confirmed_potential(last_scan: Optional[Dict[str, Any]]) -> Tuple[int
     return confirmed, potential
 
 
-class ClickableSeverityCard(QFrame):
+class ClickableSeverityCard(SpotlightCard):
     """Clickable severity metric card that navigates to filtered findings."""
 
     clicked = Signal(str)
@@ -80,7 +81,7 @@ class ClickableSeverityCard(QFrame):
 
         self._title = QLabel(severity)
         self._title.setObjectName("Muted")
-        self._value = QLabel("0")
+        self._value = Counter("0")
         self._value.setObjectName("Metric")
         color = _SEV_COLORS.get(severity, theme.GRAY_6)
         self._value.setStyleSheet(f"color: {color};")

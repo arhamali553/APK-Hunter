@@ -11,8 +11,9 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
 )
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QStackedWidget, QWidget
+from PySide6.QtWidgets import QStackedWidget, QWidget
 
+from app.gui.motion import PAGE, PageEffect
 from app.core import theme
 
 
@@ -495,51 +496,28 @@ class CyberNodeCanvas(QWidget):
 
 
 class AnimatedStackedWidget(QStackedWidget):
-    """QStackedWidget with subtle non-blocking fade-in transitions when visible."""
+    """Animate incoming content in logical stack order."""
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._fade_anim: Optional[QPropertyAnimation] = None
-        self._fade_effect: Optional[QGraphicsOpacityEffect] = None
+        self._previous = -1
+        self.currentChanged.connect(self._transition)
 
-    def setCurrentIndex(self, index: int) -> None:
-        prev = self.currentIndex()
-        super().setCurrentIndex(index)
-        if prev != index and self.isVisible():
-            self._animate_current()
-
-    def setCurrentWidget(self, widget: QWidget) -> None:
-        prev = self.currentWidget()
-        super().setCurrentWidget(widget)
-        if prev is not widget and self.isVisible():
-            self._animate_current()
-
-    def _animate_current(self) -> None:
-        w = self.currentWidget()
-        if w is None or theme.is_reduced_motion():
+    def _transition(self, index):
+        previous, self._previous = self._previous, index
+        old = self.widget(previous)
+        if old and isinstance(old.graphicsEffect(), PageEffect):
+            old.setGraphicsEffect(None)
+        page = self.currentWidget()
+        if (not page or previous < 0 or not page.isVisible() or
+                theme.is_reduced_motion() or page.graphicsEffect()):
             return
-        if self._fade_anim is not None:
-            self._fade_anim.stop()
-        eff = QGraphicsOpacityEffect(w)
-        eff.setOpacity(0.88)
-        w.setGraphicsEffect(eff)
-        anim = QPropertyAnimation(eff, b"opacity", self)
-        anim.setDuration(150)
-        anim.setStartValue(0.88)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-
-        def _cleanup() -> None:
-            try:
-                if w.graphicsEffect() is eff:
-                    w.setGraphicsEffect(None)
-            except RuntimeError:
-                pass
-
-        anim.finished.connect(_cleanup)
-        self._fade_effect = eff
-        self._fade_anim = anim
-        anim.start()
+        direction = 1 if index > previous else -1
+        if self.layoutDirection() == Qt.RightToLeft:
+            direction *= -1
+        effect = PageEffect(page, direction)
+        page.setGraphicsEffect(effect)
+        effect.progress.to(1., PAGE)
 
 
 class ComplianceGauge(QWidget):

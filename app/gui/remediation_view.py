@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QSplitter,
     QTableWidgetItem,
-    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -33,6 +32,7 @@ from app.core.security_assistant import (
     get_context_info,
     redact_secrets,
 )
+from app.gui.motion import MotionTabs
 from app.core import theme
 from app.gui.components import BentoPanel, Button, DataTable, EmptyState, MetricTile, NoticeLabel
 
@@ -129,7 +129,7 @@ class RemediationView(QWidget):
         right = BentoPanel("Smart Remediation & Learning Mode")
         rlay = right.body
 
-        self._detail_tabs = QTabWidget()
+        self._detail_tabs = MotionTabs()
         self._guidance_box = QTextEdit()
         self._guidance_box.setReadOnly(True)
         self._guidance_box.setMinimumHeight(200)

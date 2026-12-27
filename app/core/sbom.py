@@ -115,6 +115,11 @@ def _parse_gradle_text(text: str, source: str) -> List[SBOMComponent]:
 
 def _parse_pom_xml(text: str, source: str) -> List[SBOMComponent]:
     comps: List[SBOMComponent] = []
+    if not text or len(text) > 5 * 1024 * 1024:
+        return comps
+    upper = text[:4096].upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+        return comps
     try:
         root = ET.fromstring(text)
     except ET.ParseError:

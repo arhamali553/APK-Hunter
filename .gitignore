@@ -1,6 +1,7 @@
 # Sensitive/local configuration
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.pfx

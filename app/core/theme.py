@@ -2,7 +2,7 @@
 from pathlib import Path
 from string import Template
 
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 
 from app.core.app_paths import get_resource_root
 
@@ -31,7 +31,12 @@ _REDUCED_MOTION: bool = False
 
 
 def is_reduced_motion() -> bool:
-    return bool(_REDUCED_MOTION)
+    if _REDUCED_MOTION:
+        return True
+    if QGuiApplication.instance() is None:
+        return False
+    hints = QGuiApplication.styleHints()
+    return hints.accessibility().motionPreference().name == "ReducedMotion"
 
 
 def set_reduced_motion(enabled: bool) -> None:
@@ -322,7 +327,7 @@ QTabBar::tab:hover { color: $GRAY_6; background: $GRAY_3; }
 QTabBar::tab:selected {
     background: $GRAY_1;
     color: $ACCENT;
-    border-bottom: 2px solid $ACCENT;
+    border-bottom: 2px solid transparent;
     font-weight: 600;
 }
 

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from app.gui.motion import PANEL, Tween
 from app.core import theme
 from app.gui.components import (
     BentoPanel, Button, EmptyState, NoticeLabel,
@@ -102,7 +103,15 @@ class CollapsibleScanLogPanel(BentoPanel):
         bl.addWidget(self._log_view)
 
         self.body.addWidget(self._body_container)
+        self._reveal = Tween(self, 0., self._clip_log, self._finish_log)
         self.set_expanded(expanded)
+
+    def _clip_log(self, height):
+        self._body_container.setMaximumHeight(round(height))
+
+    def _finish_log(self):
+        self._body_container.setVisible(self._expanded)
+        self._body_container.setMaximumHeight(16777215)
 
     def is_expanded(self) -> bool:
         return self._expanded
@@ -112,14 +121,20 @@ class CollapsibleScanLogPanel(BentoPanel):
 
     def set_expanded(self, expanded: bool) -> None:
         expanded = bool(expanded)
+        changed = expanded != self._expanded
         self._expanded = expanded
-        self._body_container.setVisible(expanded)
+        body = self._body_container
+        self._reveal.value = float(0 if body.isHidden() else body.height())
         if expanded:
-            self._btn_toggle.setText("Collapse")
-            self._btn_toggle.setIcon(make_icon("chevron_left", theme.GRAY_5, theme.ACCENT))
+            self._clip_log(self._reveal.value)
+            body.show()
+        self._reveal.to(float(min(200, body.sizeHint().height())) if expanded else 0., PANEL)
+        self._btn_toggle.setText("Collapse" if expanded else "Expand")
+        icon = make_icon("chevron_left" if expanded else "chevron_right", theme.GRAY_5, theme.ACCENT)
+        if changed:
+            self._btn_toggle.flip_icon(icon)
         else:
-            self._btn_toggle.setText("Expand")
-            self._btn_toggle.setIcon(make_icon("chevron_right", theme.GRAY_5, theme.ACCENT))
+            self._btn_toggle.setIcon(icon)
         self.toggled.emit(expanded)
 
     def append_log(self, message: str, level: str = "INFO") -> None:
@@ -612,6 +627,13 @@ def extract_manifest_summary(
             raw_str = xml_text.decode("utf-8", errors="replace") if isinstance(xml_text, bytes) else str(xml_text)
             if not raw_str.strip():
                 summary["error"] = "AndroidManifest.xml is empty."
+                return summary
+            if len(raw_str) > 5 * 1024 * 1024:
+                summary["error"] = "AndroidManifest.xml exceeds safe 5 MB XML parse limit."
+                return summary
+            head_upper = raw_str[:4096].upper()
+            if "<!DOCTYPE" in head_upper or "<!ENTITY" in head_upper:
+                summary["error"] = "AndroidManifest.xml contains disallowed DTD/ENTITY declarations."
                 return summary
             manifest_elem = ET.fromstring(raw_str)
             summary["raw_xml"] = raw_str

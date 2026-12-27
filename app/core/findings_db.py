@@ -44,6 +44,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
         PRAGMA temp_store=MEMORY;
+        PRAGMA cache_size=-16384;
+        PRAGMA mmap_size=67108864;
 
         CREATE TABLE IF NOT EXISTS scans (
             scan_id TEXT PRIMARY KEY,
@@ -86,6 +88,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_findings_scan_sev ON findings(scan_id, severity_rank, row_id);
         CREATE INDEX IF NOT EXISTS idx_findings_scan_rule ON findings(scan_id, rule_id);
         CREATE INDEX IF NOT EXISTS idx_findings_scan_file ON findings(scan_id, affected_file);
+        CREATE INDEX IF NOT EXISTS idx_findings_scan_fp_sev ON findings(scan_id, false_positive, severity, row_id);
+        CREATE INDEX IF NOT EXISTS idx_findings_scan_conf ON findings(scan_id, confidence_rank, row_id);
 
         CREATE TABLE IF NOT EXISTS scan_checkpoints (
             project_key TEXT NOT NULL,
@@ -171,11 +175,13 @@ def _build_findings_where(
         where.append("false_positive = 0")
     q = (search or "").strip().lower()
     if q:
-        like = f"%{q}%"
+        escaped_q = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped_q}%"
         where.append(
-            "(LOWER(title) LIKE ? OR LOWER(rule_id) LIKE ? OR LOWER(affected_file) LIKE ? "
-            "OR LOWER(finding_id) LIKE ? OR LOWER(severity) LIKE ? OR LOWER(status) LIKE ? "
-            "OR LOWER(payload_json) LIKE ?)"
+            "(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(rule_id) LIKE ? ESCAPE '\\' "
+            "OR LOWER(affected_file) LIKE ? ESCAPE '\\' OR LOWER(finding_id) LIKE ? ESCAPE '\\' "
+            "OR LOWER(severity) LIKE ? ESCAPE '\\' OR LOWER(status) LIKE ? ESCAPE '\\' "
+            "OR LOWER(payload_json) LIKE ? ESCAPE '\\')"
         )
         params.extend([like, like, like, like, like, like, like])
     return " AND ".join(where), params
@@ -583,3 +589,213 @@ def clear_checkpoint(project_key: str, scan_mode: Optional[str] = None) -> int:
         return int(cur.rowcount)
 
     return _execute_db(_op)
+
+
+# ---------------------------------------------------------------------------
+# Database Integrity, Backup & Restore
+# ---------------------------------------------------------------------------
+
+def verify_database_integrity(db_path: Optional[Path] = None) -> Tuple[bool, str]:
+    """Run SQLite PRAGMA quick_check on the findings database."""
+    target = Path(db_path) if db_path is not None else _db_path()
+    if not target.exists():
+        return True, "Database file not yet created."
+    if not _is_valid_sqlite_header(target):
+        return False, "Invalid SQLite file header."
+    try:
+        conn = sqlite3.connect(str(target), timeout=10.0)
+        try:
+            row = conn.execute("PRAGMA quick_check;").fetchone()
+            status = str(row[0] if row else "").strip().lower()
+            if status == "ok":
+                return True, "ok"
+            return False, f"SQLite quick_check failed: {status}"
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        return False, f"SQLite integrity check error: {exc}"
+
+
+def _derive_backup_fernet(passphrase: str, salt: bytes):
+    import base64
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.fernet import Fernet
+
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=480000,
+    )
+    key = base64.urlsafe_b64encode(kdf.derive(passphrase.encode("utf-8")))
+    return Fernet(key)
+
+
+_ENC_BACKUP_MAGIC = b"APKHBAK1"
+
+
+def backup_database(
+    backup_dir: Optional[Path] = None,
+    *,
+    encryption_passphrase: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a consistent online backup of findings.sqlite with SHA-256 checksum and optional encryption."""
+    import hashlib
+    import os
+
+    src_path = _db_path()
+    if not src_path.exists():
+        with _DB_LOCK:
+            with _connect():
+                pass
+
+    dest_root = Path(backup_dir) if backup_dir is not None else (src_path.parent / "backups")
+    dest_root.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    dest_path = dest_root / f"findings_backup_{stamp}_{int(time.time() * 1000) % 1000}.sqlite"
+
+    with _DB_LOCK:
+        with _connect() as src_conn:
+            dst_conn = sqlite3.connect(str(dest_path), timeout=15.0)
+            try:
+                src_conn.backup(dst_conn)
+                dst_conn.commit()
+            finally:
+                dst_conn.close()
+
+    ok_chk, chk_msg = verify_database_integrity(dest_path)
+    if not ok_chk:
+        dest_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Backup failed integrity check: {chk_msg}")
+
+    encrypted = False
+    final_path = dest_path
+    if encryption_passphrase:
+        salt = os.urandom(16)
+        fernet = _derive_backup_fernet(encryption_passphrase, salt)
+        token = fernet.encrypt(dest_path.read_bytes())
+        enc_path = dest_path.with_suffix(".sqlite.enc")
+        enc_path.write_bytes(_ENC_BACKUP_MAGIC + salt + token)
+        dest_path.unlink(missing_ok=True)
+        final_path = enc_path
+        encrypted = True
+
+    digest = hashlib.sha256(final_path.read_bytes()).hexdigest()
+    return {
+        "backup_path": str(final_path),
+        "sha256": digest,
+        "size_bytes": final_path.stat().st_size,
+        "verified": True,
+        "encrypted": encrypted,
+    }
+
+
+def ensure_daily_backup(
+    backup_dir: Optional[Path] = None,
+    *,
+    retention_days: int = 7,
+    max_backups: int = 10,
+    encryption_passphrase: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create today's backup if missing, prune expired backups, and alert on failure."""
+    src_path = _db_path()
+    dest_root = Path(backup_dir) if backup_dir is not None else (src_path.parent / "backups")
+    dest_root.mkdir(parents=True, exist_ok=True)
+    today_prefix = f"findings_backup_{time.strftime('%Y%m%d')}_"
+    existing_today = sorted(dest_root.glob(f"{today_prefix}*.sqlite*"))
+
+    result: Dict[str, Any]
+    if existing_today:
+        result = {"created": False, "backup_path": str(existing_today[-1]), "pruned": 0}
+    else:
+        try:
+            info = backup_database(dest_root, encryption_passphrase=encryption_passphrase)
+            result = {"created": True, **info, "pruned": 0}
+        except Exception as exc:
+            try:
+                from app.core.observability import log_app_event
+                log_app_event("database_backup_failed", level="ERROR", details={"error": str(exc)})
+            except Exception:
+                pass
+            raise
+
+    # Retention pruning
+    cutoff = time.time() - max(1, int(retention_days)) * 86400
+    all_baks = sorted(
+        list(dest_root.glob("findings_backup_*.sqlite")) + list(dest_root.glob("findings_backup_*.sqlite.enc")),
+        key=lambda p: p.stat().st_mtime,
+    )
+    pruned = 0
+    while all_baks and (len(all_baks) > max(1, int(max_backups)) or all_baks[0].stat().st_mtime < cutoff):
+        if len(all_baks) <= 1:
+            break
+        old = all_baks.pop(0)
+        try:
+            old.unlink()
+            pruned += 1
+        except OSError:
+            break
+    result["pruned"] = pruned
+    return result
+
+
+def restore_database(
+    backup_path: Path,
+    *,
+    expected_sha256: Optional[str] = None,
+    encryption_passphrase: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verify and atomically restore findings.sqlite from a plain or encrypted backup file."""
+    import hashlib
+    import os
+    import tempfile
+
+    src = Path(backup_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Backup file does not exist: {src}")
+
+    raw_bytes = src.read_bytes()
+    if expected_sha256:
+        actual = hashlib.sha256(raw_bytes).hexdigest()
+        if actual.lower() != expected_sha256.strip().lower():
+            raise ValueError("Backup SHA-256 verification failed; restore aborted.")
+
+    temp_plain: Optional[Path] = None
+    sqlite_src = src
+    try:
+        if raw_bytes.startswith(_ENC_BACKUP_MAGIC):
+            if not encryption_passphrase:
+                raise ValueError("Encrypted backup requires encryption_passphrase.")
+            salt = raw_bytes[len(_ENC_BACKUP_MAGIC) : len(_ENC_BACKUP_MAGIC) + 16]
+            token = raw_bytes[len(_ENC_BACKUP_MAGIC) + 16 :]
+            fernet = _derive_backup_fernet(encryption_passphrase, salt)
+            plain_bytes = fernet.decrypt(token)
+            fd, tmp_name = tempfile.mkstemp(prefix="apkh_restore_", suffix=".sqlite")
+            os.close(fd)
+            temp_plain = Path(tmp_name)
+            temp_plain.write_bytes(plain_bytes)
+            sqlite_src = temp_plain
+
+        ok_chk, chk_msg = verify_database_integrity(sqlite_src)
+        if not ok_chk:
+            raise ValueError(f"Backup failed SQLite integrity check ({chk_msg}); restore aborted.")
+
+        dest = _db_path()
+        with _DB_LOCK:
+            _INITIALIZED_PATHS.discard(str(dest.resolve()))
+            for suffix in ("-wal", "-shm", "-journal"):
+                Path(str(dest) + suffix).unlink(missing_ok=True)
+            src_conn = sqlite3.connect(str(sqlite_src), timeout=15.0)
+            dst_conn = sqlite3.connect(str(dest), timeout=15.0)
+            try:
+                src_conn.backup(dst_conn)
+                dst_conn.commit()
+            finally:
+                dst_conn.close()
+                src_conn.close()
+
+        return {"restored": True, "database_path": str(dest), "source_backup": str(src)}
+    finally:
+        if temp_plain is not None:
+            temp_plain.unlink(missing_ok=True)

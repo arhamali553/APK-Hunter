@@ -854,6 +854,59 @@ def validate_upload(
     return True, "", file_type
 
 
+_WINDOWS_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+
+def sanitize_filename(name: str, *, fallback: str = "file", max_length: int = 180) -> str:
+    """Return a safe, cross-platform basename stripped of traversal, control chars, and reserved names."""
+    import re
+
+    raw = str(name or "").replace("\x00", "").replace("\\", "/").rsplit("/", 1)[-1]
+    cleaned = re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "_", raw).strip(" .")
+    if not cleaned or cleaned in (".", ".."):
+        cleaned = fallback
+    stem, dot, ext = cleaned.partition(".")
+    if stem.upper() in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{stem}{dot}{ext}"
+    if len(cleaned) > max_length:
+        if dot and len(ext) < 20:
+            cleaned = cleaned[: max_length - len(ext) - 1] + "." + ext
+        else:
+            cleaned = cleaned[:max_length]
+    return cleaned or fallback
+
+
+def cleanup_expired_temp_dirs(
+    *,
+    prefix: str = "apk_hunter_project_",
+    max_age_seconds: int = 3600,
+    temp_root: Optional[str] = None,
+) -> int:
+    """Remove expired orphaned temporary extraction directories older than `max_age_seconds`."""
+    import time
+
+    base = Path(temp_root) if temp_root else Path(tempfile.gettempdir())
+    if not base.is_dir():
+        return 0
+    cutoff = time.time() - max(60, int(max_age_seconds))
+    removed = 0
+    for entry in base.iterdir():
+        try:
+            if not entry.is_dir() or not entry.name.startswith(prefix):
+                continue
+            if entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def sha256_file(path, progress=None, chunk_size=1024 * 1024):
     """Calculate SHA-256 with an optional percentage callback."""
 

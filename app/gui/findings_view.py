@@ -11,9 +11,10 @@ from PySide6.QtGui import QColor, QFont, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QPlainTextEdit, QScrollArea, QTableView,
-    QTabWidget, QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget,
 )
 
+from app.gui.motion import MotionTabs, RowMotion
 from app.core import theme
 from app.core.false_positive import is_finding_false_positive as check_fp_store
 from app.core.security_assistant import (
@@ -366,6 +367,9 @@ class FindingsTableModel(QAbstractTableModel):
 class FindingsFilterProxyModel(QSortFilterProxyModel):
     """Filters findings across key security fields without altering source data."""
 
+    moving = Signal()
+    moved = Signal()
+
     _SEARCHABLE_KEYS = (
         "title",
         "description",
@@ -398,9 +402,11 @@ class FindingsFilterProxyModel(QSortFilterProxyModel):
             return
         if normalized == self._search_text:
             return
+        self.moving.emit()
         self.beginFilterChange()
         self._search_text = normalized
         self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        self.moved.emit()
 
     def set_severity_filter(self, severity: str | None) -> None:
         """Optionally filter by exact severity when backed by SQLite."""
@@ -416,7 +422,9 @@ class FindingsFilterProxyModel(QSortFilterProxyModel):
             if column >= 0:
                 model.set_db_sort(column, order == Qt.SortOrder.DescendingOrder)
             return
+        self.moving.emit()
         super().sort(column, order)
+        self.moved.emit()
 
     def refresh(self) -> None:
         """Re-evaluate active search filter after in-place finding metadata updates."""
@@ -475,6 +483,18 @@ class FindingsTableView(QTableView):
         self.setWordWrap(False)
         self.setSortingEnabled(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def setModel(self, model):
+        if hasattr(self, "_rows"):
+            self._rows.cancel()
+            self._rows.deleteLater()
+            del self._rows
+        super().setModel(model)
+        if isinstance(model, FindingsFilterProxyModel):
+            self._rows = RowMotion(self)
+            model.moving.connect(self._rows.before)
+            model.moved.connect(self._rows.after)
+            model.modelAboutToBeReset.connect(self._rows.cancel)
 
     def configure_columns(self) -> None:
         """Apply standard column sizing once a model with 6 columns is attached."""
@@ -580,7 +600,7 @@ class FindingDetailsDialog(QDialog):
         root.addWidget(header)
 
         # Main tabbed workspace (Overview & Impact | Remediation Guide | Learning Mode)
-        self._tabs = QTabWidget()
+        self._tabs = MotionTabs()
         self._tabs.currentChanged.connect(self._on_reader_position_changed)
         root.addWidget(self._tabs, 1)
 

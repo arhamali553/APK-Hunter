@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -68,6 +70,13 @@ def find_clamav_database() -> Optional[str]:
     return None
 
 
+_SUBPROCESS_KW: Dict[str, Any] = (
+    {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    if sys.platform == "win32"
+    else {}
+)
+
+
 def get_clamav_status() -> Dict[str, Any]:
     binary = find_clamav_binary()
 
@@ -87,6 +96,7 @@ def get_clamav_status() -> Dict[str, Any]:
             text=True,
             timeout=10,
             check=False,
+            **_SUBPROCESS_KW,
         )
 
         if version_result.returncode != 0:
@@ -164,6 +174,7 @@ def scan_file_with_clamav(
 
     binary = status["binary"]
     database = status["database"]
+    bounded_timeout = max(1, min(600, int(timeout_seconds)))
 
     try:
         proc = subprocess.run(
@@ -171,12 +182,14 @@ def scan_file_with_clamav(
                 binary,
                 f"--database={database}",
                 "--no-summary",
-                str(target),
+                "--",
+                str(target.resolve()),
             ],
             capture_output=True,
             text=True,
-            timeout=timeout_seconds,
+            timeout=bounded_timeout,
             check=False,
+            **_SUBPROCESS_KW,
         )
 
         output = (proc.stdout or "") + (proc.stderr or "")

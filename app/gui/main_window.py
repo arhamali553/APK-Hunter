@@ -36,9 +36,10 @@ from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
-    QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget
+    QStackedWidget, QTextEdit, QVBoxLayout, QWidget
 )
 
+from app.gui.motion import DropOutline, MotionTabs, RowMotion
 from app.core import theme
 from app.core.theme import build_stylesheet, load_fonts
 from app.core.file_utils import (
@@ -326,6 +327,7 @@ class MainWindow(QMainWindow):
         )
         self._history_view.open_scan_requested.connect(self._restore_scan_from_history)
         self._history_view.export_scan_requested.connect(self._export_history_scan)
+        self._history_exit = RowMotion(self._history_view._table)
         self._history_view.delete_scan_requested.connect(self._delete_history_record)
         self._history_view.clear_history_requested.connect(self._clear_all_history)
         self._pages.addWidget(self._history_view)
@@ -439,6 +441,7 @@ class MainWindow(QMainWindow):
 
         # Enable drag and drop on the panel
         panel.setAcceptDrops(True)
+        self._drop_outline = DropOutline(panel)
         panel.dragEnterEvent = self._ws_drag_enter
         panel.dragLeaveEvent = self._ws_drag_leave
         panel.dropEvent = self._ws_drop
@@ -539,6 +542,7 @@ class MainWindow(QMainWindow):
         """Handle drag enter for visual feedback."""
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
+            self._drop_outline.active(True)
             self._ws_panel.setProperty("dragActive", "true")
             repolish(self._ws_panel)
             self._ws_empty.setProperty("dropTarget", "active")
@@ -546,6 +550,7 @@ class MainWindow(QMainWindow):
 
     def _ws_drag_leave(self, event) -> None:
         """Handle drag leave."""
+        self._drop_outline.active(False)
         self._ws_panel.setProperty("dragActive", "false")
         repolish(self._ws_panel)
         self._ws_empty.setProperty("dropTarget", "true")
@@ -553,6 +558,7 @@ class MainWindow(QMainWindow):
 
     def _ws_drop(self, event) -> None:
         """Handle file drop."""
+        self._drop_outline.active(False)
         self._ws_panel.setProperty("dragActive", "false")
         repolish(self._ws_panel)
         self._ws_empty.setProperty("dropTarget", "true")
@@ -813,7 +819,7 @@ class MainWindow(QMainWindow):
 
     def _build_apk_inspector_panel(self) -> QFrame:
         panel = BentoPanel("APK Manifest & Permissions")
-        self._inspector_tabs = QTabWidget()
+        self._inspector_tabs = MotionTabs()
         self._manifest_panel = ManifestViewerPanel()
         self._permission_panel = PermissionAnalysisPanel()
         self._inspector_tabs.addTab(self._manifest_panel, "Manifest Viewer")
@@ -849,7 +855,7 @@ class MainWindow(QMainWindow):
         hdr.addWidget(btn_sb)
         lay.addLayout(hdr)
 
-        self._findings_hub_tabs = QTabWidget()
+        self._findings_hub_tabs = MotionTabs()
 
         # Tab 0: Active Scan Findings
         tab0 = QWidget()
@@ -903,7 +909,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(title)
         lay.addWidget(sub)
 
-        self._audit_governance_tabs = QTabWidget()
+        self._audit_governance_tabs = MotionTabs()
         self._audit_governance_tabs.addTab(self._audit_view, "Audit Trail")
         self._audit_governance_tabs.addTab(self._governance_dashboard, "Governance Dashboard")
         lay.addWidget(self._audit_governance_tabs, 1)
@@ -3453,6 +3459,7 @@ class MainWindow(QMainWindow):
 
     def _delete_history_record(self, scan_id: str) -> None:
         if delete_scan_record(scan_id, max_records=self._history_retention):
+            self._history_exit.deleted(scan_id)
             self._refresh_history_and_dashboard()
             self._toast.show_toast("Scan history record deleted.", "info")
 

@@ -10,10 +10,11 @@ from PySide6.QtGui import QColor, QFont, QBrush
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsOpacityEffect,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
-    QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem,
+    QSpinBox, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
+from app.gui.motion import Counter, MotionButton, MotionTabs, RevealLabel
 from app.core import theme
 from app.gui.icons import make_icon
 
@@ -28,12 +29,13 @@ def _repolish(widget):
     repolish(widget)
 
 
-class Button(QPushButton):
+class Button(MotionButton):
     """variant: default | primary | ghost | danger | nav"""
 
     def __init__(self, text, variant="default", icon=None, parent=None):
         super().__init__(text, parent)
         self.setProperty("variant", variant)
+        self.setMouseTracking(variant == "primary")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # focus ring for keyboard
         if icon:
@@ -161,7 +163,7 @@ class MetricTile(QFrame):
 
         caption = QLabel(label)
         caption.setObjectName("Muted")
-        self.value_label = QLabel(value)
+        self.value_label = Counter(value)
         self.value_label.setObjectName("Metric")
 
         layout.addWidget(caption)
@@ -378,10 +380,12 @@ class Sidebar(QFrame):
         for sh in getattr(self, "_section_headers", []):
             sh.setVisible(not collapsed)
         for button, (label, _) in zip(self._buttons, self.ITEMS):
+            button.setAccessibleName(label)
             button.setText("" if collapsed else label)
             button.setToolTip(label if collapsed else "")
         self.toggle.setText("" if collapsed else "Collapse")
-        self.toggle.setIcon(make_icon(
+        self.toggle.setAccessibleName("Expand" if collapsed else "Collapse")
+        self.toggle.flip_icon(make_icon(
             "chevron_right" if collapsed else "chevron_left",
             theme.GRAY_5, theme.ACCENT,
         ))
@@ -480,6 +484,7 @@ class TopBar(QFrame):
         self._btn_settings.setToolTip("Open Settings")
         self._btn_settings.clicked.connect(self.settings_requested)
         row.addWidget(self._btn_settings)
+        self.settings_hint = RevealLabel(self._btn_settings, "Open Settings")
 
         info = QLabel(
             f"Py {platform.python_version()} | {platform.system()}"
@@ -607,6 +612,9 @@ class ToastNotification(QFrame):
 
     def _fade_out(self):
         if self._dismissed:
+            return
+        if theme.is_reduced_motion():
+            self._dismiss()
             return
         self._anim = QPropertyAnimation(self._opacity, b"opacity", self)
         self._anim.setDuration(250)
@@ -955,7 +963,7 @@ class CyberCard(QFrame):
         self.body.addLayout(layout)
 
 
-class CyberTabs(QTabWidget):
+class CyberTabs(MotionTabs):
     """Styled tab widget with cyber theme."""
 
     def __init__(self, parent=None):
