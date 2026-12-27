@@ -18,13 +18,25 @@ if sys.stderr is None:
 from PySide6.QtWidgets import QApplication
 
 
-def _run(app, profile=None, *, check_cancel=False):
+def _run(app, profile=None, *, check_cancel=False, check_intro=False):
     from PySide6.QtCore import QSettings, QTimer
+
+    if profile is None or check_intro:
+        from app.gui.welcome_dialog import show_welcome
+        if not show_welcome(app, auto_continue=check_intro):
+            return 0 if profile is None else 4
+
     from app.gui.main_window import MainWindow
 
     settings = QSettings(str(profile / "qa.ini"), QSettings.IniFormat) if profile else None
     window = MainWindow(settings=settings)
     window.show()
+    if check_intro:
+        app.processEvents()
+        passed = window.isVisible() and window.windowTitle() == "APK Hunter | Android Security Analyzer"
+        window.close()
+        app.processEvents()
+        return 0 if passed else 5
     if not check_cancel:
         return app.exec()
 
@@ -67,10 +79,14 @@ def main():
 
     # QA invocations must isolate both application stores and Windows QSettings
     # before importing modules that resolve paths at import time.
-    if getattr(sys, "frozen", False) and sys.argv[1:] in (["--self-test-launch"], ["--self-test-cancel"]):
+    if getattr(sys, "frozen", False) and sys.argv[1:] in (["--self-test-launch"], ["--self-test-cancel"], ["--self-test-intro"]):
         with TemporaryDirectory(prefix="apk-hunter-qa-") as root:
             os.environ["APK_HUNTER_DATA_DIR"] = root
-            return _run(app, Path(root), check_cancel=sys.argv[1] == "--self-test-cancel")
+            return _run(
+                app, Path(root),
+                check_cancel=sys.argv[1] == "--self-test-cancel",
+                check_intro=sys.argv[1] == "--self-test-intro",
+            )
     return _run(app)
 
 
